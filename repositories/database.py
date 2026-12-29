@@ -1,27 +1,56 @@
-"""Koneksi database — Minggu 09.
+
+"""
+Koneksi database — Minggu 09.
 
 Satu-satunya tempat yang tahu bahwa databasenya kebetulan SQLite.
 """
 
 import sqlite3
+
+
 DATABASE_PATH = "data/cashier.db"
 SCHEMA_PATH = "data/schema.sql"
 
-def get_connection(path=DATABASE_PATH):
-    connection = sqlite3.connect(path)
-    
-    # Hasil query dapat diakses seperti dictionary: row["name"].
-    # Alurnya sama dengan csv.DictReader di Minggu 07.
-    connection.row_factory = sqlite3.Row
-    
-    # SQLite tidak menegakkan FOREIGN KEY kecuali diminta.
-    connection.execute("PRAGMA foreign_keys = ON")
-    
-    return connection
 
-def create_schema(path=DATABASE_PATH, schema_path=SCHEMA_PATH):
-    with open(schema_path) as file:
-        schema = file.read()
-        
-    with get_connection(path) as connection:
-        connection.executescript(schema)
+class DatabaseUnavailable(Exception):
+    """
+    Database tidak dapat dipakai: belum dibuat, rusak, atau terkunci.
+
+    Dibuat sendiri supaya pemanggil tidak perlu mengenal sqlite3.
+    Bila suatu saat pindah ke MySQL, hanya lapisan ini yang berubah.
+    """
+    pass
+
+
+def get_connection(path=DATABASE_PATH):
+    """Membuat koneksi ke database SQLite."""
+    return sqlite3.connect(path)
+
+
+class ProductRepository:
+    def __init__(self, path=DATABASE_PATH):
+        self.path = path
+
+    def load(self):
+        products = []
+
+        try:
+            with get_connection(self.path) as connection:
+                rows = connection.execute(
+                    "SELECT code, name, price, stock FROM products"
+                ).fetchall()
+
+        except sqlite3.Error as error:
+            # Tabel belum ada, file rusak, atau database terkunci.
+            # Sama semangatnya dengan FileNotFoundError di Minggu 07:
+            # kegagalan dilaporkan, program tidak dihentikan paksa.
+            raise DatabaseUnavailable(
+                f"Database tidak dapat dibaca ({error})."
+            ) from None
+
+        for row in rows:
+            # Kolom INTEGER sudah bertipe int, tidak perlu int() manual
+            # seperti pada csv.DictReader.
+            products.append(row)
+
+        return products
