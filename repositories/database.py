@@ -6,6 +6,7 @@ Satu-satunya tempat yang tahu bahwa databasenya kebetulan SQLite.
 """
 
 import sqlite3
+from contextlib import closing
 
 
 DATABASE_PATH = "data/cashier.db"
@@ -24,33 +25,21 @@ class DatabaseUnavailable(Exception):
 
 def get_connection(path=DATABASE_PATH):
     """Membuat koneksi ke database SQLite."""
-    return sqlite3.connect(path)
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    return connection
 
 
-class ProductRepository:
-    def __init__(self, path=DATABASE_PATH):
-        self.path = path
+def create_schema():
+    """Membuat tabel database berdasarkan file schema.sql."""
+    try:
+        with open(SCHEMA_PATH, "r", encoding="utf-8") as file:
+            schema = file.read()
 
-    def load(self):
-        products = []
+        with closing(get_connection(DATABASE_PATH)) as connection:
+            connection.executescript(schema)
 
-        try:
-            with get_connection(self.path) as connection:
-                rows = connection.execute(
-                    "SELECT code, name, price, stock FROM products"
-                ).fetchall()
-
-        except sqlite3.Error as error:
-            # Tabel belum ada, file rusak, atau database terkunci.
-            # Sama semangatnya dengan FileNotFoundError di Minggu 07:
-            # kegagalan dilaporkan, program tidak dihentikan paksa.
-            raise DatabaseUnavailable(
-                f"Database tidak dapat dibaca ({error})."
-            ) from None
-
-        for row in rows:
-            # Kolom INTEGER sudah bertipe int, tidak perlu int() manual
-            # seperti pada csv.DictReader.
-            products.append(row)
-
-        return products
+    except (sqlite3.Error, OSError) as error:
+        raise DatabaseUnavailable(
+            f"Database tidak dapat disiapkan ({error})."
+        ) from error

@@ -1,12 +1,28 @@
+
 from models.product_catalog import ProductCatalog
 from repositories.order_repository import OrderRepository
 from repositories.product_repository import ProductRepository
-from repositories.database import DATABASE_PATH, create_schema
+from repositories.database import (
+    DATABASE_PATH,
+    create_schema,
+    DatabaseUnavailable,
+)
 from services.action_history import ActionHistory
 from services.order_queue import OrderQueue
-from models.product import Product  # PERBAIKAN: untuk data awal produk
+from models.product import Product
 from models.order import Order
 from services.cart_service import Cart
+
+from validators import (
+    validate_product_found,
+    parse_quantity,
+)
+
+
+class Batalkan(Exception):
+    """Menandai bahwa pengguna membatalkan proses input."""
+    pass
+
 
 def judul(teks):
     print()
@@ -15,7 +31,7 @@ def judul(teks):
 
 MENU = """
 =========================
-    SIMPLE CASHIER
+   SIMPLE CASHIER
 =========================
 
 1. Product List
@@ -36,7 +52,12 @@ def show_menu():
 
 
 def format_product(product):
-    return f"{product.code:6} {product.name:15} {product.price:>7} {product.stock:>6}"
+    return (
+        f"{product.code:6} "
+        f"{product.name:15} "
+        f"{product.price:>7} "
+        f"{product.stock:>6}"
+    )
 
 
 def show_header():
@@ -111,22 +132,26 @@ def search_product(catalog):
         print(format_product(product))
 
 
+def tanya(prompt):
+    """input() yang mengubah Ctrl+D menjadi batal, bukan traceback."""
+    try:
+        return input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        raise Batalkan() from None
+
+
 def add_to_cart(catalog, cart):
-    code = input("Kode produk: ").strip().upper()
-    product = catalog.get(code)
-    
-    if product is None:
-        print(f"Produk '{code}' tidak ditemukan.")
+    code = tanya("Kode produk: ").upper()
+
+    try:
+        product = validate_product_found(catalog.get(code), code)
+        quantity = parse_quantity(tanya("Jumlah: "))
+
+    except ValueError as error:
+        # Seluruh aturan melempar ValueError, jadi satu penangkap cukup.
+        print(f"Gagal: {error}")
         return
-    
-    # int() masih polos di sini. Input bukan angka akan menghentikan program,
-    # dan itulah masalah yang diselesaikan Minggu 12.
-    quantity = int(input("Jumlah: ").strip())
-    
-    if quantity <= 0:
-        print("Jumlah harus lebih besar dari nol.")
-        return
-    
+
     cart.add(product, quantity)
     print(f"{product.name} x{quantity} masuk keranjang.")
 
@@ -135,12 +160,17 @@ def view_cart(cart):
     if cart.is_empty():
         print("Keranjang masih kosong.")
         return
-    
+
     print(f"{'NAME':15} {'QTY':>4} {'SUBTOTAL':>10}")
     print("-" * 31)
-    
+
     for item in cart.items:
-        print(f"{item.product.name:15} {item.quantity:>4} {item.subtotal():>10}")
+        print(
+            f"{item.product.name:15} "
+            f"{item.quantity:>4} "
+            f"{item.subtotal():>10}"
+        )
+
     print("-" * 31)
     print(f"{'TOTAL':15} {'':>4} {cart.total():>10}")
 
@@ -179,8 +209,9 @@ def checkout(cart, catalog, product_repository, order_repository, queue):
     print(f"Order {order.order_id} dibuat. Total {order.total}.")
     print(f"{order.item_count()} item masuk antrean.")
 
-    cart.clear() 
-    
+    cart.clear()
+
+
 def main():
     # Inisialisasi database
     create_schema()
@@ -196,25 +227,57 @@ def main():
 
     while True:
         show_menu()
-        choice = input("Pilih menu: ").strip()
 
-        if choice == "1":
-            show_products(catalog)
-        elif choice == "2":
-            search_product(catalog)
-        elif choice == "3":
-            add_to_cart(catalog, cart)
-        elif choice == "4":
-            view_cart(cart)
-        elif choice == "5":
-            checkout(cart, catalog, product_repository, order_repository, queue)
-        elif choice == "6":
-            show_order_queue(order_repository)
-        elif choice == "0":
-            print("Sampai jumpa.")
+        try:
+            choice = input("Choose: ").strip()
+
+        except (EOFError, KeyboardInterrupt):
+            # Ctrl+D atau Ctrl+C tetap keluar dengan rapi.
+            print("\nSampai jumpa.")
             return
-        else:
-            print(f"Pilihan '{choice}' tidak dikenal. Masukkan angka 0-6.")
+
+        try:
+            if choice == "1":
+                show_products(catalog)
+
+            elif choice == "2":
+                search_product(catalog)
+
+            elif choice == "3":
+                add_to_cart(catalog, cart)
+
+            elif choice == "4":
+                view_cart(cart)
+
+            elif choice == "5":
+                checkout(
+                    cart,
+                    catalog,
+                    product_repository,
+                    order_repository,
+                    queue,
+                )
+
+            elif choice == "6":
+                show_order_queue(order_repository)
+
+            elif choice == "0":
+                print("Sampai jumpa.")
+                return
+
+            else:
+                print(
+                    f"Pilihan '{choice}' tidak dikenal. "
+                    "Masukkan angka 0-6."
+                )
+
+        except Batalkan:
+            # Ctrl+D di tengah prompt membatalkan menu itu saja,
+            # bukan menghentikan aplikasi.
+            print("\nDibatalkan.")
+
+        except DatabaseUnavailable as error:
+            print(f"Gagal: {error}")
 
 
 if __name__ == "__main__":
